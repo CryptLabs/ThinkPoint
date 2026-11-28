@@ -420,9 +420,9 @@ fn draw_hint(frame: &mut Frame, app: &App, area: Rect) {
     // so show that command rather than one from a tab you are not looking at.
     if app.focus == Focus::Devices && device.id().is_some() {
         let text = if device.floating {
-            crate::xinput::reattach_command(&device.name)
+            crate::xinput::reattach_command(&device.token())
         } else {
-            crate::xinput::set_enabled_command(&device.name, !device.enabled)
+            crate::xinput::set_enabled_command(&device.token(), !device.enabled)
         };
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
@@ -443,12 +443,12 @@ fn draw_hint(frame: &mut Frame, app: &App, area: Rect) {
 
     let text = match app.tab {
         Tab::Buttons if !device.pending_buttons.is_empty() => {
-            crate::xinput::button_map_command(&device.name, &device.pending_buttons)
+            crate::xinput::button_map_command(&device.token(), &device.pending_buttons)
         }
         Tab::Libinput => device
             .props
             .get(app.sel_prop)
-            .map(|r| crate::xinput::set_prop_command(&device.name, &r.prop.name, &r.pending))
+            .map(|r| crate::xinput::set_prop_command(&device.token(), &r.prop.name, &r.pending))
             .unwrap_or_default(),
         Tab::Sysfs => device
             .sysfs
@@ -823,7 +823,7 @@ fn middle_button_lines<'a>(app: &App, choice: &crate::app::MiddleButton) -> Vec<
             map[1] = if choice.paste { restore } else { 0 };
         }
         lines.push(Line::from(Span::styled(
-            crate::xinput::button_map_command(&device.name, &map),
+            crate::xinput::button_map_command(&device.token(), &map),
             Style::default().fg(Color::Magenta),
         )));
     }
@@ -836,7 +836,7 @@ fn middle_button_lines<'a>(app: &App, choice: &crate::app::MiddleButton) -> Vec<
                 if choice.scroll { "1" } else { "0" }.to_string();
         }
         lines.push(Line::from(Span::styled(
-            crate::xinput::set_prop_command(&device.name, crate::app::SCROLL_METHOD, &values),
+            crate::xinput::set_prop_command(&device.token(), crate::app::SCROLL_METHOD, &values),
             Style::default().fg(Color::Magenta),
         )));
     }
@@ -1195,6 +1195,7 @@ mod tests {
                 ],
             }),
             note: None,
+            name_is_unique: true,
         }
     }
 
@@ -1410,6 +1411,23 @@ mod tests {
         let screen = render(&mut a);
         assert!(screen.contains("detached"), "{screen}");
         assert!(screen.contains("TPPS/2 Elan TrackPoint"));
+    }
+
+    #[test]
+    fn an_ambiguous_name_is_shown_as_an_id() {
+        // A TrackPoint keyboard is two X devices under one name, so the
+        // command must name the id the tool itself acted on.
+        let mut a = app(Tab::Buttons);
+        a.devices[0].name = "TrackPoint Keyboard II".into();
+        a.devices[0].name_is_unique = false;
+        a.devices[0].x = Some(XDevice {
+            id: 16,
+            name: "TrackPoint Keyboard II".into(),
+            kind: crate::xinput::Kind::SlavePointer,
+        });
+        let out = render(&mut a);
+        assert!(out.contains("set-button-map 16 1 0 3"), "{out}");
+        assert!(!out.contains("set-button-map \"TrackPoint"), "{out}");
     }
 
     #[test]

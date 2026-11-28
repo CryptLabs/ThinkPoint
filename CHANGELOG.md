@@ -5,6 +5,21 @@ Notable changes to ThinkPoint. The format follows
 [semantic versioning](https://semver.org/spec/v2.0.0.html) — while the major
 version is 0, a minor bump may still change behaviour.
 
+## [0.4.1] — 2026-11-28
+
+### Fixed
+
+- An xorg.conf.d section now carries `MatchIsPointer "on"`. A keyboard with a
+  pointing stick — a TrackPoint Keyboard II, for instance — presents two X
+  devices under one name, and a section matching the name alone also applied to
+  the keyboard half, where a button mapping means nothing.
+- The equivalent shell command shown under the panes names the numeric device
+  id when a device's name is shared with another device. It was built from the
+  name, so for a combo keyboard the command it printed was not the command it
+  had run: `xinput` resolves an ambiguous name to one of the two devices, and
+  it may pick the keyboard. Unique names are still used, since they survive a
+  reboot where ids do not.
+
 ## [0.4.0] — 2026-11-24
 
 ### Added
@@ -165,6 +180,7 @@ First release.
   `--restore` for the X-side settings udev cannot reach.
 - `--print-rule` and `--print-profile`.
 
+[0.4.1]: https://github.com/CryptLabs/ThinkPoint/releases/tag/v0.4.1
 [0.4.0]: https://github.com/CryptLabs/ThinkPoint/releases/tag/v0.4.0
 [0.3.2]: https://github.com/CryptLabs/ThinkPoint/releases/tag/v0.3.2
 [0.3.1]: https://github.com/CryptLabs/ThinkPoint/releases/tag/v0.3.1

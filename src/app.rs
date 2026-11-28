@@ -128,11 +128,27 @@ pub struct Device {
     pub originally_enabled: bool,
     /// Set when a device could be listed but not fully interrogated.
     pub note: Option<String>,
+    /// Whether this device's name resolves to it alone.
+    ///
+    /// False for the pointer half of a keyboard with a pointing stick, which
+    /// shares its name with the keyboard half. The tool always acts by id, so
+    /// this only governs the command it tells you it ran — and a command built
+    /// from an ambiguous name is not that command.
+    pub name_is_unique: bool,
 }
 
 impl Device {
     pub fn id(&self) -> Option<u32> {
         self.x.as_ref().map(|x| x.id)
+    }
+
+    /// How to address this device on an xinput command line.
+    pub fn token(&self) -> String {
+        crate::xinput::device_token(
+            &self.name,
+            self.id().unwrap_or_default(),
+            self.name_is_unique,
+        )
     }
 
     pub fn buttons_dirty(&self) -> bool {
@@ -303,10 +319,12 @@ impl App {
         let mut master: Option<u32> = None;
 
         if x11 {
-            match xinput::list_pointers() {
-                Ok(list) => {
-                    master = xinput::master_pointer(&list);
-                    for x in list
+            match xinput::list() {
+                Ok(listing) => {
+                    master = xinput::master_pointer(&listing.pointers);
+                    let names = listing.names;
+                    for x in listing
+                        .pointers
                         .into_iter()
                         .filter(|d| matches!(d.kind, Kind::SlavePointer | Kind::Floating))
                     {
@@ -334,6 +352,7 @@ impl App {
 
                         let floating = x.kind == Kind::Floating;
                         devices.push(Device {
+                            name_is_unique: xinput::name_is_unique(&x.name, &names),
                             name: x.name.clone(),
                             floating,
                             note: if floating {
@@ -389,6 +408,7 @@ impl App {
                 enabled: true,
                 originally_enabled: true,
                 note: Some("sysfs only — not matched to an X device".to_string()),
+                name_is_unique: true,
             });
         }
 
@@ -1323,6 +1343,7 @@ mod tests {
                 attrs,
             }),
             note: None,
+            name_is_unique: true,
         }
     }
 

@@ -303,6 +303,7 @@ Section "InputClass"
     Identifier  "ThinkPoint TPPS/2 Elan TrackPoint"
     MatchDriver "libinput"
     MatchProduct "TPPS/2 Elan TrackPoint"
+    MatchIsPointer "on"
     Option "ButtonMapping" "1 0 3 4 5 6 7"
 EndSection
 ```
@@ -312,6 +313,14 @@ replay and nothing to hook into your session. It needs root, it takes effect at
 the next X start rather than immediately, and only settings with a driver
 option equivalent can go in it — the snippet names the ones that cannot in a
 comment rather than dropping them silently.
+
+`MatchIsPointer "on"` is there because a keyboard with a pointing stick — an
+external TrackPoint Keyboard II, say — presents two X devices under one name.
+Without it the section also applies to the keyboard half, where a button
+mapping means nothing. For the same reason, the equivalent command shown under
+the panes names the device id rather than the name when a name is shared:
+`xinput` resolves an ambiguous name to one of the two, and it may pick the
+keyboard.
 
 `thinkpoint --print-xorg` prints it without writing anything. Saving merges with the existing profile rather than replacing
 it, for the same reason the udev rule does.

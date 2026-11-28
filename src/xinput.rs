@@ -92,65 +92,89 @@ pub fn available() -> bool {
 
 /// Parse the device tree printed by a bare `xinput list`.
 ///
+/// Everything one `xinput list` told us.
+pub struct Listing {
+    /// The devices the tool can work with.
+    pub pointers: Vec<XDevice>,
+    /// Every name in the list, keyboards included.
+    ///
+    /// A name is only safe to put on a command line while nothing else shares
+    /// it, and the clash that matters is a keyboard with a pointing stick:
+    /// the keyboard half is never shown here, but xinput can still resolve
+    /// the name to it, so it has to be counted.
+    pub names: Vec<String>,
+}
+
 /// Lines look like:
 /// `⎜   ↳ TPPS/2 Elan TrackPoint            \tid=13\t[slave  pointer  (2)]`
-pub fn list_pointers() -> Result<Vec<XDevice>> {
+pub fn list() -> Result<Listing> {
     let out = run(&["list"])?;
-    let devices = parse_pointers(&out);
-    if devices.is_empty() {
+    let pointers = parse_pointers(&out);
+    if pointers.is_empty() {
         return Err(Error::new("xinput reported no pointer devices"));
     }
-    Ok(devices)
+    Ok(Listing {
+        names: parse_names(&out),
+        pointers,
+    })
+}
+
+pub fn list_pointers() -> Result<Vec<XDevice>> {
+    list().map(|l| l.pointers)
+}
+
+/// One line of `xinput list`, or nothing if it does not describe a device.
+fn parse_line(line: &str) -> Option<(String, u32, Kind)> {
+    let mut fields = line.split('\t');
+    let name_field = fields.next()?;
+    let id_field = fields.next()?;
+    let type_field = fields.next().unwrap_or("");
+
+    let id = id_field.trim().strip_prefix("id=")?;
+    let id = id.trim().parse::<u32>().ok()?;
+
+    let kind = if type_field.contains("floating") {
+        Kind::Floating
+    } else if type_field.contains("slave") && type_field.contains("pointer") {
+        Kind::SlavePointer
+    } else if type_field.contains("master") && type_field.contains("pointer") {
+        Kind::MasterPointer
+    } else {
+        Kind::Other
+    };
+
+    let name = name_field
+        .trim()
+        .trim_start_matches(|c: char| {
+            matches!(c, '⎡' | '⎜' | '⎣' | '⎢' | '⎥' | '⎦' | '↳' | '∼' | ' ')
+        })
+        .trim()
+        .to_string();
+    if name.is_empty() || name.contains("XTEST") {
+        return None;
+    }
+
+    Some((name, id, kind))
 }
 
 pub(crate) fn parse_pointers(out: &str) -> Vec<XDevice> {
-    let mut devices = Vec::new();
+    out.lines()
+        .filter_map(parse_line)
+        .filter(|(_, _, kind)| *kind != Kind::Other)
+        .map(|(name, id, kind)| XDevice { id, name, kind })
+        .collect()
+}
 
-    for line in out.lines() {
-        let mut fields = line.split('\t');
-        let Some(name_field) = fields.next() else {
-            continue;
-        };
-        let Some(id_field) = fields.next() else {
-            continue;
-        };
-        let type_field = fields.next().unwrap_or("");
+pub(crate) fn parse_names(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(parse_line)
+        .map(|(name, _, _)| name)
+        .collect()
+}
 
-        let Some(id) = id_field.trim().strip_prefix("id=") else {
-            continue;
-        };
-        let Ok(id) = id.trim().parse::<u32>() else {
-            continue;
-        };
-
-        let kind = if type_field.contains("floating") {
-            Kind::Floating
-        } else if type_field.contains("slave") && type_field.contains("pointer") {
-            Kind::SlavePointer
-        } else if type_field.contains("master") && type_field.contains("pointer") {
-            Kind::MasterPointer
-        } else {
-            Kind::Other
-        };
-        if kind == Kind::Other {
-            continue;
-        }
-
-        let name = name_field
-            .trim()
-            .trim_start_matches(|c: char| {
-                matches!(c, '⎡' | '⎜' | '⎣' | '⎢' | '⎥' | '⎦' | '↳' | '∼' | ' ')
-            })
-            .trim()
-            .to_string();
-        if name.is_empty() || name.contains("XTEST") {
-            continue;
-        }
-
-        devices.push(XDevice { id, name, kind });
-    }
-
-    devices
+/// Whether a name resolves to exactly one device.
+pub fn name_is_unique(name: &str, names: &[String]) -> bool {
+    names.iter().filter(|n| *n == name).count() <= 1
 }
 
 pub fn get_button_map(id: u32) -> Result<Vec<u8>> {
@@ -171,11 +195,25 @@ pub fn set_button_map(id: u32, map: &[u8]) -> Result<()> {
     run(&refs).map(|_| ())
 }
 
+/// How to name a device on an xinput command line.
+///
+/// A keyboard with a pointing stick presents two devices under one name, and
+/// xinput resolves an ambiguous name by picking one of them — possibly the
+/// keyboard, where the command then does nothing. The id is unambiguous, so it
+/// is used whenever the name is not unique.
+pub fn device_token(name: &str, id: u32, name_is_unique: bool) -> String {
+    if name_is_unique {
+        format!("\"{name}\"")
+    } else {
+        id.to_string()
+    }
+}
+
 /// The command a user would type to reproduce the current map — shown in the
 /// UI and written into generated scripts.
-pub fn button_map_command(name: &str, map: &[u8]) -> String {
+pub fn button_map_command(token: &str, map: &[u8]) -> String {
     let joined: Vec<String> = map.iter().map(|b| b.to_string()).collect();
-    format!("xinput set-button-map \"{}\" {}", name, joined.join(" "))
+    format!("xinput set-button-map {} {}", token, joined.join(" "))
 }
 
 /// Parse `xinput list-props`. Lines look like:
@@ -256,13 +294,8 @@ pub fn set_prop(id: u32, name: &str, values: &[String]) -> Result<()> {
     run(&refs).map(|_| ())
 }
 
-pub fn set_prop_command(name: &str, prop: &str, values: &[String]) -> String {
-    format!(
-        "xinput set-prop \"{}\" \"{}\" {}",
-        name,
-        prop,
-        values.join(" ")
-    )
+pub fn set_prop_command(token: &str, prop: &str, values: &[String]) -> String {
+    format!("xinput set-prop {} \"{}\" {}", token, prop, values.join(" "))
 }
 
 /// Whether the X server is currently sending this device's events anywhere.
@@ -293,8 +326,8 @@ pub fn reattach(id: u32, master: u32) -> Result<()> {
     run(&["reattach", &id.to_string(), &master.to_string()]).map(|_| ())
 }
 
-pub fn reattach_command(name: &str) -> String {
-    format!("xinput reattach \"{name}\" \"Virtual core pointer\"")
+pub fn reattach_command(token: &str) -> String {
+    format!("xinput reattach {token} \"Virtual core pointer\"")
 }
 
 /// The master pointer to reattach to. There is normally exactly one.
@@ -316,9 +349,9 @@ pub fn read_enabled(id: u32) -> Result<bool> {
     Ok(is_enabled(&props))
 }
 
-pub fn set_enabled_command(name: &str, enabled: bool) -> String {
+pub fn set_enabled_command(token: &str, enabled: bool) -> String {
     let action = if enabled { "enable" } else { "disable" };
-    format!("xinput {action} \"{name}\"")
+    format!("xinput {action} {token}")
 }
 
 /// The `/dev/input/eventN` node backing a device, used to find its sysfs home.
@@ -344,6 +377,28 @@ mod tests {
         \u{239c}   \u{21b3} TPPS/2 Elan TrackPoint                   \tid=13\t[slave  pointer  (2)]\n\
         \u{23a3} Virtual core keyboard                    \tid=3\t[master keyboard (2)]\n\
         \u{20}    \u{21b3} AT Translated Set 2 keyboard             \tid=14\t[slave  keyboard (3)]\n";
+
+    /// A TrackPoint Keyboard II: one name, two devices.
+    const COMBO: &str = "\u{23a1} Virtual core pointer                     \tid=2\t[master pointer  (3)]\n\
+        \u{239c}   \u{21b3} TrackPoint Keyboard II                   \tid=16\t[slave  pointer  (2)]\n\
+        \u{23a3} Virtual core keyboard                    \tid=3\t[master keyboard (2)]\n\
+        \u{20}    \u{21b3} TrackPoint Keyboard II                   \tid=17\t[slave  keyboard (3)]\n";
+
+    #[test]
+    fn a_name_shared_with_a_keyboard_is_not_unique() {
+        // The keyboard half never reaches the device list, but xinput can
+        // still resolve the name to it, so it has to be counted.
+        let names = parse_names(COMBO);
+        assert!(!name_is_unique("TrackPoint Keyboard II", &names));
+        assert_eq!(parse_pointers(COMBO).len(), 2);
+    }
+
+    #[test]
+    fn an_unshared_name_is_unique() {
+        let names = parse_names(LIST);
+        assert!(name_is_unique("TPPS/2 Elan TrackPoint", &names));
+        assert!(name_is_unique("AT Translated Set 2 keyboard", &names));
+    }
 
     #[test]
     fn parses_pointer_devices_and_drops_keyboards() {
@@ -478,7 +533,7 @@ mod tests {
     #[test]
     fn renders_the_reattach_command() {
         assert_eq!(
-            reattach_command("ELAN067A:00 04F3:3197 Touchpad"),
+            reattach_command(&device_token("ELAN067A:00 04F3:3197 Touchpad", 8, true)),
             "xinput reattach \"ELAN067A:00 04F3:3197 Touchpad\" \"Virtual core pointer\""
         );
     }
@@ -486,19 +541,38 @@ mod tests {
     #[test]
     fn renders_the_enable_and_disable_commands() {
         assert_eq!(
-            set_enabled_command("SynPS/2 Synaptics TouchPad", false),
+            set_enabled_command(&device_token("SynPS/2 Synaptics TouchPad", 12, true), false),
             "xinput disable \"SynPS/2 Synaptics TouchPad\""
         );
         assert_eq!(
-            set_enabled_command("SynPS/2 Synaptics TouchPad", true),
+            set_enabled_command(&device_token("SynPS/2 Synaptics TouchPad", 12, true), true),
             "xinput enable \"SynPS/2 Synaptics TouchPad\""
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_name_is_addressed_by_id() {
+        // "TrackPoint Keyboard II" is both a pointer and a keyboard, and
+        // xinput picks one of them when given the name.
+        assert_eq!(
+            button_map_command(&device_token("TrackPoint Keyboard II", 16, false), &[1, 0, 3]),
+            "xinput set-button-map 16 1 0 3"
+        );
+    }
+
+    #[test]
+    fn a_unique_name_is_still_used_verbatim() {
+        // Names survive a reboot where ids do not, so they stay the default.
+        assert_eq!(
+            device_token("TPPS/2 Elan TrackPoint", 13, true),
+            "\"TPPS/2 Elan TrackPoint\""
         );
     }
 
     #[test]
     fn renders_the_command_it_claims_to_run() {
         assert_eq!(
-            button_map_command("TPPS/2 Elan TrackPoint", &[1, 0, 3, 4, 5, 6, 7]),
+            button_map_command(&device_token("TPPS/2 Elan TrackPoint", 13, true), &[1, 0, 3, 4, 5, 6, 7]),
             "xinput set-button-map \"TPPS/2 Elan TrackPoint\" 1 0 3 4 5 6 7"
         );
     }

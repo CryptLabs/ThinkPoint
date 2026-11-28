@@ -141,6 +141,10 @@ pub fn snippet(settings: &[XSetting]) -> String {
         ));
         out.push_str("    MatchDriver \"libinput\"\n");
         out.push_str(&format!("    MatchProduct \"{}\"\n", setting.device));
+        // A keyboard with a pointing stick presents two devices under one
+        // name. Without this the section also matches the keyboard half, where
+        // a button mapping means nothing.
+        out.push_str("    MatchIsPointer \"on\"\n");
         for option in &options {
             out.push_str(option);
             out.push('\n');
@@ -245,6 +249,17 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("it stays in the profile"));
+    }
+
+    #[test]
+    fn the_section_only_matches_the_pointer() {
+        // A TrackPoint keyboard appears twice under one name, once as a
+        // pointer and once as a keyboard.
+        let mut s = setting();
+        s.device = "TrackPoint Keyboard II".into();
+        s.button_map = Some(vec![1, 0, 3, 4, 5, 6, 7]);
+        let out = snippet(&[s]);
+        assert!(out.contains(r#"MatchIsPointer "on""#), "{out}");
     }
 
     #[test]

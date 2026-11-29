@@ -295,7 +295,12 @@ pub fn set_prop(id: u32, name: &str, values: &[String]) -> Result<()> {
 }
 
 pub fn set_prop_command(token: &str, prop: &str, values: &[String]) -> String {
-    format!("xinput set-prop {} \"{}\" {}", token, prop, values.join(" "))
+    format!(
+        "xinput set-prop {} \"{}\" {}",
+        token,
+        prop,
+        values.join(" ")
+    )
 }
 
 /// Whether the X server is currently sending this device's events anywhere.
@@ -555,7 +560,10 @@ mod tests {
         // "TrackPoint Keyboard II" is both a pointer and a keyboard, and
         // xinput picks one of them when given the name.
         assert_eq!(
-            button_map_command(&device_token("TrackPoint Keyboard II", 16, false), &[1, 0, 3]),
+            button_map_command(
+                &device_token("TrackPoint Keyboard II", 16, false),
+                &[1, 0, 3]
+            ),
             "xinput set-button-map 16 1 0 3"
         );
     }
@@ -572,7 +580,10 @@ mod tests {
     #[test]
     fn renders_the_command_it_claims_to_run() {
         assert_eq!(
-            button_map_command(&device_token("TPPS/2 Elan TrackPoint", 13, true), &[1, 0, 3, 4, 5, 6, 7]),
+            button_map_command(
+                &device_token("TPPS/2 Elan TrackPoint", 13, true),
+                &[1, 0, 3, 4, 5, 6, 7]
+            ),
             "xinput set-button-map \"TPPS/2 Elan TrackPoint\" 1 0 3 4 5 6 7"
         );
     }
